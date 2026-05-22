@@ -1,6 +1,8 @@
+import streamlit as st
 import requests
 
-def get_drug_ingredients(item_name, api_key):
+# 1. 약물 정보를 가져오는 API 함수 (IDLE 버전과 동일)
+def get_drug_info(item_name, api_key):
     url = "http://apis.data.go.kr/1471000/DrugPrdtPrmsnInfoService07/getDrugPrdtPrmsnInq07"
     params = {
         "serviceKey": api_key,
@@ -12,67 +14,78 @@ def get_drug_ingredients(item_name, api_key):
         res = requests.get(url, params=params)
         data = res.json()
         items = data.get("body", {}).get("items", [])
-        if items:
-            return items[0].get("ITEM_INGR_NAME", "성분 정보 없음")
-        return None
+        return items[0] if items else None
     except:
-        return "API 연결 오류"
+        return None
 
-# --- 메인 프로그램 ---
-api_key = "b9aee03c1baac53d294ac6aa77882f173815ef37b7be9f464804bb56a297137c"
+# --- 웹 화면 꾸미기 ---
+st.set_page_config(page_title="의약품 안전 알리미", page_icon="💊")
+st.title("💊 맞춤형 의약품 안전 알리미")
+st.write("나이, 임신 여부, 복용 약물을 입력해 안전성을 체크하세요!")
 
-print("=== 의약품 안전 알리미 ===")
-age = int(input("나이를 입력하세요: "))
+# 2. 사용자 입력 섹션 (input() 대신 Streamlit 함수 사용)
+col1, col2 = st.columns(2)
 
-# [기능 추가 1] 임신 여부 입력 검증 (y/n 이외 입력 시 무한 루프)
-while True:
-    is_pregnant_input = input("임신 중이십니까? (y/n): ").lower()
-    if is_pregnant_input in ['y', 'n']:
-        is_pregnant = (is_pregnant_input == 'y')
-        break
+with col1:
+    age = st.number_input("나이를 입력하세요", min_value=0, max_value=120, value=25)
+    # y/n 질문 대신 선택 상자(Selectbox)를 사용합니다. 훨씬 편해요!
+    is_pregnant = st.selectbox("임신 중이십니까?", ["아니오", "예"])
+
+with col2:
+    symptoms = st.text_input("현재 증상", placeholder="두통, 생리통 등")
+    food = st.text_input("최근 먹은 음식/음료", placeholder="술, 커피 등")
+
+# 복용 중인 약을 한 번에 입력받습니다.
+drug_input = st.text_area("복용 중인 약 이름 (쉼표로 구분해서 적어주세요)", placeholder="타이레놀, 판콜에이")
+
+# 3. 분석 시작 버튼
+if st.button("🔍 안전성 분석 시작"):
+    api_key = "b9aee03c1baac53d294ac6aa77882f173815ef37b7be9f464804bb56a297137c"
+    
+    if not drug_input:
+        st.warning("분석할 약 이름을 입력해주세요!")
     else:
-        print("⚠️ 잘못된 입력입니다. 'y' 또는 'n'으로만 대답해 주세요.")
+        my_drugs = [d.strip() for d in drug_input.split(',')]
+        ing_map = {} # 성분 중복 체크용 딕셔너리
+        
+        st.subheader("📋 성분 분석 결과")
+        
+        # API 호출 및 성분 정리
+        for d in my_drugs:
+            info = get_drug_info(d, api_key)
+            if info:
+                ing = info.get('ITEM_INGR_NAME', '성분 정보 없음')
+                st.write(f"✅ **{d}**: `{ing}`")
+                
+                # 중복 체크 로직
+                if ing not in ing_map:
+                    ing_map[ing] = []
+                ing_map[ing].append(d)
+            else:
+                st.error(f"❌ **{d}**: 정보를 찾을 수 없습니다. (이름을 확인해 주세요)")
 
-symptoms = input("현재 증상을 입력하세요: ")
-my_drugs_input = input("복용 중인 약 이름을 입력하세요 (쉼표로 구분): ")
-my_drugs = [d.strip() for d in my_drugs_input.split(',')]
-food = input("최근 섭취한 음식/음료를 입력하세요: ")
+        st.divider()
 
-print("\n--- 분석 결과 ---")
+        # 4. 종합 경고 알림
+        st.subheader("⚠️ 주의 및 권고 사항")
+        
+        # 성분 중복 체크
+        dup_found = False
+        for ing, drugs in ing_map.items():
+            if len(drugs) > 1:
+                st.error(f"**[중복 복용 위험]** `{ing}` 성분이 '{', '.join(drugs)}'에 중복으로 들어있습니다! 한 번에 드시면 위험할 수 있습니다.")
+                dup_found = True
+        if not dup_found:
+            st.info("성분 중복이 발견되지 않았습니다. 안심하셔도 좋습니다.")
 
-# 1. 고위험군 체크
-if age < 12 or age > 65 or is_pregnant:
-    print("[경고] 고위험군(어린이/노약자/임산부)입니다. 복용 전 반드시 전문가와 상의하세요.")
+        # 고위험군 알림
+        if age < 12 or age > 65 or is_pregnant == "예":
+            st.warning("🚨 **고위험군 안내:** 어린이, 노약자 또는 임산부는 약 복용 전 반드시 전문가와 상담해야 합니다.")
 
-# [기능 추가 2] 성분 분석 및 중복 복용 체크
-ingredient_dict = {} # {성분명: [약이름1, 약이름2]} 형태로 저장
+        # 음식 상호작용
+        if "술" in food or "알코올" in food:
+            for ing in ing_map.keys():
+                if "Acetaminophen" in ing:
+                    st.error("🚨 **음주 금지:** 현재 복용 중인 약에 '아세트아미노펜' 성분이 포함되어 있습니다. 술을 드시면 간 손상이 발생할 수 있습니다!")
 
-for drug in my_drugs:
-    ing = get_drug_ingredients(drug, api_key)
-    if ing and ing != "API 연결 오류":
-        print(f"[{drug}] 주요성분: {ing}")
-        # 중복 체크를 위해 딕셔너리에 성분과 약 이름 저장
-        if ing not in ingredient_dict:
-            ingredient_dict[ing] = []
-        ingredient_dict[ing].append(drug)
-    else:
-        print(f"[{drug}] 정보를 찾을 수 없습니다.")
-
-print("\n--- ⚠️ 성분 중복 복용 확인 ---")
-duplicate_found = False
-for ing, drugs in ingredient_dict.items():
-    if len(drugs) > 1:
-        print(f"[위험] '{ing}' 성분이 중복됩니다! ({', '.join(drugs)})")
-        print("      같은 성분을 여러 약으로 복용하면 과다복용의 위험이 있습니다.")
-        duplicate_found = True
-
-if not duplicate_found:
-    print("확인된 성분 중복이 없습니다.")
-
-# 3. 음식 상호작용 (예시)
-if "술" in food or "알코올" in food:
-    for ing in ingredient_dict.keys():
-        if "Acetaminophen" in ing:
-            print("[절대 금지] 아세트아미노펜 복용 중 음주는 간 부전을 일으킬 수 있습니다!")
-
-print("\n* 결과는 참고용이며, 정확한 사항은 약사/의사에게 문의하세요.")
+st.caption("※ 본 데이터는 공공데이터포털 API를 활용하여 제작되었습니다.")
